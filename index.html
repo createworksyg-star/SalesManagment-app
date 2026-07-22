@@ -376,6 +376,7 @@ a { text-decoration: none; color: inherit; }
 /* ─── KPI GRID ──────────────────────────────────────── */
 .kpi-grid { display: grid; gap: 14px; margin-bottom: 22px; }
 .kpi-grid-5 { grid-template-columns: repeat(5, 1fr); }
+.kpi-grid-4 { grid-template-columns: repeat(4, 1fr); }
 .kpi-grid-3 { grid-template-columns: repeat(3, 1fr); }
 
 .kpi {
@@ -807,6 +808,7 @@ textarea.fi { resize: vertical; min-height: 72px; }
   .mobile-topbar { display: flex; }
   .content { padding: 14px; }
   .kpi-grid-5 { grid-template-columns: repeat(2, 1fr); }
+  .kpi-grid-4 { grid-template-columns: repeat(2, 1fr); }
   .kpi-grid-3 { grid-template-columns: repeat(2, 1fr); }
   .grid-2 { grid-template-columns: 1fr; }
   .grid-3 { grid-template-columns: 1fr; }
@@ -830,6 +832,7 @@ textarea.fi { resize: vertical; min-height: 72px; }
 
 @media (max-width: 500px) {
   .kpi-grid-5 { grid-template-columns: 1fr 1fr; }
+  .kpi-grid-4 { grid-template-columns: 1fr 1fr; }
   .kpi-grid-3 { grid-template-columns: 1fr; }
   .kpi { padding: 14px 15px; }
   .kpi-val { font-size: 20px; }
@@ -1517,7 +1520,7 @@ function renderOrders(filterSt, orderType, year, viewMode, search) {
     + '</div>';
 
   const kpiBlock =
-    '<div class="kpi-grid" style="grid-template-columns:repeat(4,1fr);margin-bottom:16px">'
+    '<div class="kpi-grid kpi-grid-4" style="margin-bottom:16px">'
     +   '<div class="kpi kpi-blue" style="padding:14px 16px"><div class="kpi-label">売上合計</div><div class="kpi-val" style="font-size:18px">'+yen(totalAmt)+'</div><div class="kpi-sub">'+ORDERS.length+' 件</div></div>'
     +   '<div class="kpi kpi-red" style="padding:14px 16px"><div class="kpi-label">経費合計</div><div class="kpi-val" style="font-size:18px">'+yen(totalExpAll)+'</div><div class="kpi-sub">仕入・外注・交通費等</div></div>'
     +   '<div class="kpi kpi-green" style="padding:14px 16px"><div class="kpi-label">粗利益合計</div><div class="kpi-val" style="font-size:18px">'+yen(totalGP)+'</div><div class="kpi-sub">売上 − 経費</div></div>'
@@ -2039,7 +2042,7 @@ function renderInvoiceList(filterSt, search) {
   ).join('') || '<tr><td colspan="8" style="text-align:center;padding:32px;color:var(--ink4)">'+(q?'「'+search+'」に一致する請求書がありません':'請求書がありません')+'</td></tr>';
 
   document.getElementById('docBody').innerHTML =
-    '<div class="kpi-grid" style="grid-template-columns:repeat(3,1fr);margin-bottom:16px">'
+    '<div class="kpi-grid kpi-grid-3" style="margin-bottom:16px">'
     +   '<div class="kpi kpi-red" style="padding:14px 16px"><div class="kpi-label">期限超過</div><div class="kpi-val" style="font-size:20px">'+yen(overdueTotal)+'</div><div class="kpi-sub">'+INVOICES.filter(i=>effectiveStatus(i)==='overdue').length+' 件</div></div>'
     +   '<div class="kpi kpi-amber" style="padding:14px 16px"><div class="kpi-label">未払い合計</div><div class="kpi-val" style="font-size:20px">'+yen(unpaidTotal)+'</div><div class="kpi-sub">'+INVOICES.filter(i=>effectiveStatus(i)!=='paid').length+' 件</div></div>'
     +   '<div class="kpi kpi-green" style="padding:14px 16px"><div class="kpi-label">回収済</div><div class="kpi-val" style="font-size:20px">'+yen(paidTotal)+'</div><div class="kpi-sub">'+INVOICES.filter(i=>effectiveStatus(i)==='paid').length+' 件</div></div>'

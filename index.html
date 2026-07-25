@@ -1463,10 +1463,13 @@ function renderOrders(filterSt, orderType, year, viewMode, search) {
     + '</div>';
 
   const registerBtn =
-    '<button class="btn btn-primary btn-sm" onclick="modalAddOrder(\''+orderType+'\')">'
-    +   '<svg viewBox="0 0 20 20" fill="currentColor" style="width:13px;height:13px"><path fill-rule="evenodd" d="M10 3a1 1 0 011 1v5h5a1 1 0 110 2h-5v5a1 1 0 11-2 0v-5H4a1 1 0 110-2h5V4a1 1 0 011-1z" clip-rule="evenodd"/></svg>'
-    +   (isSales?' 案件登録':' 発注登録')
-    + '</button>';
+    '<div style="display:flex;gap:8px;flex-wrap:wrap">'
+    +   '<button class="btn btn-primary btn-sm" onclick="modalAddOrder(\''+orderType+'\')">'
+    +     '<svg viewBox="0 0 20 20" fill="currentColor" style="width:13px;height:13px"><path fill-rule="evenodd" d="M10 3a1 1 0 011 1v5h5a1 1 0 110 2h-5v5a1 1 0 11-2 0v-5H4a1 1 0 110-2h5V4a1 1 0 011-1z" clip-rule="evenodd"/></svg>'
+    +     (isSales?' 案件登録':' 発注登録')
+    +   '</button>'
+    +   (isSales ? '<button class="btn btn-ghost btn-sm" onclick="modalAddManualEntry(\'expense\')" title="機材購入など、特定の案件に紐付かない経費を登録します">＋ 経費を登録</button>' : '')
+    + '</div>';
 
   const topTabs =
     '<div class="tabs" style="margin-bottom:0">'
@@ -1859,6 +1862,7 @@ function openOrderDetail(id, type) {
     + '<div class="info-cell"><div class="info-lbl">納期</div><div class="info-val" style="font-weight:600;color:'+(isLate(o.delivery)?'var(--red)':'var(--ink)')+'">'+o.delivery+'</div></div>'
     + '<div class="info-cell"><div class="info-lbl">'+(type==='sales'?'売上金額':'発注金額')+'</div><div class="info-val info-val-lg '+(type==='sales'?'amt-pos':'amt-neg')+'">'+yen(o.amt)+'</div></div>'
     + '<div class="info-cell"><div class="info-lbl">ステータス</div><div class="info-val">'+badge(o.status)+'</div></div>'
+    + (type==='sales'?'<div class="info-cell"><div class="info-lbl">入金日</div><div class="info-val" style="font-weight:600;color:'+(o.paidDate?'var(--green)':'var(--amber)')+'">'+(o.paidDate?o.paidDate:'未入金')+'</div></div>':'')
     + (type==='purchase'?'<div class="info-cell"><div class="info-lbl">仕入先</div><div class="info-val">'+(o.supplier||'—')+'</div></div>':'')
     + (o.note?'<div class="info-cell" style="grid-column:1/-1"><div class="info-lbl">備考</div><div class="info-val">'+o.note+'</div></div>':'')
     + '</div>'
@@ -1955,6 +1959,15 @@ function modalAddOrder(type, editId) {
     + '</div>'
     + '<div class="fg"><label class="fl">'+(isSales?'売上金額':'発注金額')+' (¥) <span class="req">*</span></label>'
     +   '<input type="number" class="fi" id="no_amt" placeholder="0" min="0" value="'+(isEdit?o.amt:'')+'"></div>'
+    + (isSales ?
+       '<div class="fg"><label class="fl">入金日</label>'
+       + '<input type="date" class="fi" id="no_paidDate" value="'+(isEdit?(o.paidDate||''):'')+'">'
+       + '<div style="display:flex;align-items:center;gap:8px;margin-top:6px;flex-wrap:wrap">'
+       +   '<button type="button" class="btn btn-ghost btn-xs" onclick="document.getElementById(\'no_paidDate\').value=todayStr()">本日</button>'
+       +   (isEdit && o.paidDate ? '<button type="button" class="btn btn-ghost btn-xs" onclick="document.getElementById(\'no_paidDate\').value=\'\'">未入金に戻す</button>' : '')
+       +   '<span style="font-size:11.5px;color:var(--ink4)">未入金の場合は空欄のままでOK（収支管理・確定申告の売上はこの日付の月で集計されます）</span>'
+       + '</div>'
+       + '</div>' : '')
     + '<div class="fg"><label class="fl">備考</label>'
     +   '<textarea class="fi" id="no_note" placeholder="特記事項など">'+(isEdit?(o.note||''):'')+'</textarea></div>'
     + '<input type="hidden" id="no_type" value="'+(isSales?'sales':'purchase')+'">';
@@ -2972,19 +2985,34 @@ let COMPANY_INFO = { name:'', zip:'', address:'', phone:'', email:'', regNo:'', 
 // 指定年の月別収支（CRMデータ＋手動収支の合算）を計算する共通関数
 // 収支管理・確定申告レポート・各種PDFレポートで共通利用（計算方法が画面ごとにズレるのを防ぐため一箇所に集約）
 // cogs（売上原価）＝案件に直接紐づく経費（仕入れ・外注・交通・その他）、sgaExp（販管費）＝手動入力の支出
+// 月別収支の集計基準は「入金日」（現金主義）。案件（ORDERS）はpaidDateが入っているものだけを、
+// その月の売上として計上する。paidDateが未設定の案件はまだ売上として数えない（入金待ち）。
 function computeMonthlyFinancials(year){
-  const invoiceIncome = {};
-  INVOICES.forEach(inv => {
-    if(!inv.date.startsWith(year)) return;
-    const m = parseInt(inv.date.slice(5,7));
-    if(effectiveStatus(inv) === 'paid') invoiceIncome[m] = (invoiceIncome[m]||0) + inv.amt;
-  });
-  const orderExpense = {};
+  const orderIncome = {}, orderCogs = {}, taxByMonth = {};
+
+  // 案件（受注）ベースの売上・原価：入金日の月で計上
   ORDERS.forEach(o => {
-    if(!o.ordered.startsWith(year)) return;
-    const m = parseInt(o.ordered.slice(5,7));
-    orderExpense[m] = (orderExpense[m]||0) + totalExp(o);
+    if(!o.paidDate || !o.paidDate.startsWith(year)) return;
+    const m = parseInt(o.paidDate.slice(5,7));
+    orderIncome[m] = (orderIncome[m]||0) + o.amt;
+    orderCogs[m]   = (orderCogs[m]||0) + totalExp(o);
+    const linkedInv = INVOICES.find(inv => inv.orderId === o.id);
+    const taxAmt = linkedInv ? (linkedInv.tax||0) : Math.round(o.amt * 0.10);
+    taxByMonth[m] = (taxByMonth[m]||0) + taxAmt;
   });
+
+  // 案件に紐付かない請求書（案件を経由せず直接作成した請求書）：入金済みなら実際の入金日で計上
+  INVOICES.forEach(inv => {
+    if(inv.orderId) return; // 案件経由の分は上ですでに計上済み（二重計上を避ける）
+    if(effectiveStatus(inv) !== 'paid') return;
+    const invPayments = PAYMENTS.filter(p => p.inv === inv.id && p.status === 'confirmed');
+    const payDate = invPayments.length ? invPayments.map(p=>p.date).sort().pop() : inv.date;
+    if(!payDate.startsWith(year)) return;
+    const m = parseInt(payDate.slice(5,7));
+    orderIncome[m] = (orderIncome[m]||0) + inv.amt;
+    taxByMonth[m] = (taxByMonth[m]||0) + (inv.tax||0);
+  });
+
   const manualIncome = {}, manualExpense = {};
   MANUAL_ENTRIES.forEach(e => {
     if(!e.date.startsWith(year)) return;
@@ -2992,16 +3020,9 @@ function computeMonthlyFinancials(year){
     if(e.type === 'income') manualIncome[m] = (manualIncome[m]||0) + e.amt;
     else manualExpense[m] = (manualExpense[m]||0) + e.amt;
   });
-  const taxByMonth = {};
-  INVOICES.forEach(inv => {
-    if(!inv.date.startsWith(year)) return;
-    if(effectiveStatus(inv) !== 'paid') return;
-    const m = parseInt(inv.date.slice(5,7));
-    taxByMonth[m] = (taxByMonth[m]||0) + (inv.tax||0);
-  });
   return [1,2,3,4,5,6,7,8,9,10,11,12].map(m => {
-    const inc    = (invoiceIncome[m]||0) + (manualIncome[m]||0);
-    const cogs   = orderExpense[m]||0;
+    const inc    = (orderIncome[m]||0) + (manualIncome[m]||0);
+    const cogs   = orderCogs[m]||0;
     const sgaExp = manualExpense[m]||0;
     const exp    = cogs + sgaExp;
     const gp     = inc - exp;
@@ -3100,7 +3121,8 @@ function renderCashflow(year, viewMonth) {
     + '<select class="fi" style="width:100px;padding:6px 10px;font-size:13px" onchange="renderCashflow(this.value,\'all\')">'+yearOpts+'</select>'
     + '<select class="fi" style="width:80px;padding:6px 10px;font-size:13px" onchange="renderCashflow(\''+year+'\',this.value)">'+monthOpts+'</select>'
     + '<button class="btn btn-ghost btn-sm" onclick="openCashflowReportPrint(\''+year+'\',\''+viewMonth+'\')">📄 PDF保存</button>'
-    + '<div style="margin-left:auto">'
+    + '<div style="margin-left:auto;display:flex;gap:8px;flex-wrap:wrap">'
+    +   '<button class="btn btn-ghost btn-sm" onclick="modalAddManualEntry(\'expense\')" title="機材購入など、特定の案件に紐付かない経費を登録します">＋ 経費を登録</button>'
     +   '<button class="btn btn-primary btn-sm" onclick="modalAddManualEntry()">'
     +     '<svg viewBox="0 0 20 20" fill="currentColor" style="width:13px;height:13px"><path fill-rule="evenodd" d="M10 3a1 1 0 011 1v5h5a1 1 0 110 2h-5v5a1 1 0 11-2 0v-5H4a1 1 0 110-2h5V4a1 1 0 011-1z" clip-rule="evenodd"/></svg>'
     +     ' 収支を追加'
@@ -3199,27 +3221,32 @@ function renderCashflow(year, viewMonth) {
 }
 
 // 手動収支追加モーダル
-function modalAddManualEntry() {
-  document.getElementById('modalTitle').textContent = '収支を追加';
+// lockType='expense' を渡すと、案件に紐付かない経費だけを登録する専用モードになる
+// （種別選択を省略し、カテゴリも経費用のみに絞る。機材購入・資材購入など案件に直接紐づかない支出向け）
+function modalAddManualEntry(lockType) {
+  const isExpenseLocked = lockType === 'expense';
+  const expenseCategories = ['交通費','通信費','外注費','広告費','接待費','備品・消耗品','その他経費'];
+  const allCategories = ['その他売上','補助金・助成','返金・精算','交通費','通信費','外注費','広告費','接待費','備品・消耗品','その他経費'];
+  const categories = isExpenseLocked ? expenseCategories : allCategories;
+  document.getElementById('modalTitle').textContent = isExpenseLocked ? '経費を登録（案件に紐付かない支出）' : '収支を追加';
   document.getElementById('modalBody').innerHTML =
     '<div class="frow">'
-    + '<div class="fg"><label class="fl">種別 <span class="req">*</span></label>'
-    +   '<select class="fi" id="me_type">'
-    +   '<option value="income">収入</option>'
-    +   '<option value="expense">支出・経費</option>'
-    +   '</select></div>'
+    + (isExpenseLocked
+        ? '<div class="fg"><label class="fl">種別</label><input type="text" class="fi" value="支出・経費" disabled style="background:var(--surface2);color:var(--ink3)"><input type="hidden" id="me_type" value="expense"></div>'
+        : '<div class="fg"><label class="fl">種別 <span class="req">*</span></label>'
+          + '<select class="fi" id="me_type">'
+          + '<option value="income">収入</option>'
+          + '<option value="expense">支出・経費</option>'
+          + '</select></div>')
     + '<div class="fg"><label class="fl">日付 <span class="req">*</span></label>'
     +   '<input type="date" class="fi" id="me_date" value="'+todayStr()+'"></div>'
     + '</div>'
     + '<div class="fg"><label class="fl">カテゴリ <span class="req">*</span></label>'
     +   '<select class="fi" id="me_category">'
-    +   '<option>その他売上</option><option>補助金・助成</option><option>返金・精算</option>'
-    +   '<option>交通費</option><option>通信費</option><option>外注費</option>'
-    +   '<option>広告費</option><option>接待費</option><option>備品・消耗品</option>'
-    +   '<option>その他経費</option>'
+    +   categories.map(c=>'<option>'+c+'</option>').join('')
     +   '</select></div>'
     + '<div class="fg"><label class="fl">内容 <span class="req">*</span></label>'
-    +   '<input type="text" class="fi" id="me_desc" placeholder="例：セミナー講師料"></div>'
+    +   '<input type="text" class="fi" id="me_desc" placeholder="'+(isExpenseLocked?'例：作業用工具の購入':'例：セミナー講師料')+'"></div>'
     + '<div class="fg"><label class="fl">金額 (¥) <span class="req">*</span></label>'
     +   '<input type="number" class="fi" id="me_amt" placeholder="0" min="0"></div>';
   document.getElementById('modalBody').dataset.action = 'addManualEntry';
@@ -3554,7 +3581,7 @@ function closeDrawer(e){ if(e.target===document.getElementById('drawerOverlay'))
 function closeDrawerDirect(){ document.getElementById('drawerOverlay').classList.remove('open'); }
 
 /* ═══ MODALS ═══ */
-function showNewModal(){ const m={dashboard:modalAddOrder,customers:modalAddClient,orders:modalAddOrder,invoices:()=>modalCreateDoc(window._docTab||'invoice'),payments:modalRecordPayment}; (m[PAGE]||modalAddOrder)(); }
+function showNewModal(){ const m={dashboard:modalAddOrder,customers:modalAddClient,orders:modalAddOrder,invoices:()=>modalCreateDoc(window._docTab||'invoice'),payments:modalRecordPayment,cashflow:()=>modalAddManualEntry()}; (m[PAGE]||modalAddOrder)(); }
 
 function modalCompanyInfo(){
   const ci = COMPANY_INFO;
@@ -3786,7 +3813,9 @@ function saveItem(){
     MANUAL_ENTRIES.push({id:newId, date, type, category, desc, amt});
     document.getElementById('modalOverlay').classList.remove('open');
     toast((type==='income'?'収入':'支出')+'「'+desc+'」を追加しました');
-    renderCashflow(window._cfYear||String(new Date().getFullYear()), window._cfMonth||'all');
+    const cfRefresh = () => renderCashflow(window._cfYear||String(new Date().getFullYear()), window._cfMonth||'all');
+    const refreshFns = {cashflow:cfRefresh, orders:()=>renderOrders(), dashboard:renderDashboard, tax:()=>renderTax()};
+    (refreshFns[PAGE]||cfRefresh)();
     return;
   }
 
@@ -3821,6 +3850,11 @@ function saveItem(){
     PAYMENTS.push({id:newId, inv:inv.id, cid:inv.cid, customer:inv.customer, date, amt, method, status:'confirmed', note});
     const paidTotal = PAYMENTS.filter(p=>p.inv===inv.id && p.status==='confirmed').reduce((s,p)=>s+p.amt,0);
     inv.status = paidTotal >= inv.total ? 'paid' : 'partial';
+    // 請求書の元になった案件があれば、入金完了時にその案件の入金日も自動で同期する（売上計上を入金日ベースに揃えるため）
+    if(inv.status === 'paid' && inv.orderId){
+      const linkedOrder = ORDERS.find(x=>x.id===inv.orderId);
+      if(linkedOrder) linkedOrder.paidDate = date;
+    }
     document.getElementById('modalOverlay').classList.remove('open');
     toast('入金「'+yen(amt)+'」を記録しました');
     const refreshFns = {payments:renderPayments, invoices:()=>renderInvoices(), uncollected:renderUncollected, dashboard:renderDashboard};
@@ -3838,13 +3872,14 @@ function saveItem(){
     const amt      = parseInt(document.getElementById('no_amt')?.value)||0;
     const note     = document.getElementById('no_note')?.value.trim();
     const supplier = document.getElementById('no_supplier')?.value.trim();
+    const paidDate = document.getElementById('no_paidDate')?.value || '';
     if(!custName){ alert('顧客名を入力してください'); return; }
     if(!desc||!ordered||!delivery){ alert('内容・日付は必須です'); return; }
     const c = resolveCustomerByName(custName);
     const cid = c.id;
     if(type==='sales'){
       const newId = '受注-'+ordered.slice(0,4)+'-'+String(ORDERS.length+1).padStart(4,'0');
-      ORDERS.push({id:newId,cid,customer:c.name,ordered,delivery,amt,status:'in-progress',invoiced:false,desc,note,expenses:{purchase:0,outsource:0,transport:0,misc:0}});
+      ORDERS.push({id:newId,cid,customer:c.name,ordered,delivery,amt,status:'in-progress',invoiced:false,paidDate:paidDate||null,desc,note,expenses:{purchase:0,outsource:0,transport:0,misc:0}});
       toast('受注「'+desc+'」を登録しました');
       renderOrders('all','sales');
     } else {
@@ -3869,6 +3904,7 @@ function saveItem(){
     const amt      = parseInt(document.getElementById('no_amt')?.value)||0;
     const note     = document.getElementById('no_note')?.value.trim();
     const supplier = document.getElementById('no_supplier')?.value.trim();
+    const paidDate = document.getElementById('no_paidDate')?.value || '';
     if(!custName){ alert('顧客名を入力してください'); return; }
     if(!desc||!ordered||!delivery){ alert('内容・日付は必須です'); return; }
     const list = type==='sales' ? ORDERS : PURCHASE_ORDERS;
@@ -3876,6 +3912,7 @@ function saveItem(){
     if(!o) return;
     const c = resolveCustomerByName(custName);
     o.cid = c.id; o.customer = c.name; o.desc = desc; o.ordered = ordered; o.delivery = delivery; o.amt = amt; o.note = note;
+    if(type==='sales') o.paidDate = paidDate || null;
     if(type==='purchase'){ o.supplier = supplier; registerSupplierOption(supplier); }
     toast('「'+desc+'」を更新しました');
     document.getElementById('modalOverlay').classList.remove('open');
@@ -3958,7 +3995,7 @@ function issueInvoice(oid){
   const newId = '請求-' + today.slice(0,4) + '-' + String(INVOICES.length+1001);
   INVOICES.push({
     id:newId, cid:o.cid, customer:o.customer, date:today, due:due.toISOString().slice(0,10),
-    amt:subtotal, tax, total, status:'unpaid', desc:o.desc,
+    amt:subtotal, tax, total, status:'unpaid', desc:o.desc, orderId:o.id,
     items:[{desc:o.desc, qty:1, unit:o.amt, amount:o.amt}], taxRate, note:''
   });
   o.invoiced = true;

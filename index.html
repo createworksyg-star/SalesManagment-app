@@ -516,11 +516,15 @@ tbody tr:hover td { background: var(--surface2); }
   flex-shrink: 0;
   letter-spacing: -.3px;
 }
-.av-blue   { background: var(--blue-bg);   color: var(--blue); }
-.av-green  { background: var(--green-bg);  color: var(--green); }
-.av-violet { background: var(--violet-bg); color: var(--violet); }
-.av-amber  { background: var(--amber-bg);  color: var(--amber); }
-.av-navy   { background: #E0EBE2;          color: var(--navy); }
+/* 業種ごとに自動で割り当てる顧客アバター配色（avatarClassForIndustry()で決定）*/
+.av-orange { background: #FFF1E0; color: #C2410C; }
+.av-gold   { background: #FFF7D6; color: #A16207; }
+.av-green  { background: #ECFDF3; color: #15803D; }
+.av-teal   { background: #E6F7F5; color: #0F766E; }
+.av-sky    { background: #EAF3FC; color: #2563AB; }
+.av-purple { background: #F3EBFB; color: #7C3AED; }
+.av-pink   { background: #FCEBF1; color: #BE3D63; }
+.av-brown  { background: #F2ECE3; color: #78502E; }
 
 .cust-cell { display: flex; align-items: center; gap: 10px; min-width: 0; }
 .cust-name { font-size: 14px; font-weight: 600; color: var(--ink); white-space: nowrap; }
@@ -1125,6 +1129,14 @@ function cityShort(city){
   const m = city.match(/([^\s県]+[市区町村].*)$/);
   return m ? m[1] : city;
 }
+// 顧客の業種名から、常に同じ色になるようアバター配色クラスを決定する（業種が増えても自動対応）
+function avatarClassForIndustry(industry){
+  const palette = ['av-orange','av-gold','av-green','av-teal','av-sky','av-purple','av-pink','av-brown'];
+  const key = (industry || '未設定').trim();
+  let hash = 0;
+  for(let i=0;i<key.length;i++){ hash = (hash*31 + key.charCodeAt(i)) >>> 0; }
+  return palette[hash % palette.length];
+}
 // 現在のローカル日付を "YYYY-MM-DD" で返す（toISOString はUTC変換されるため、日本時間の早朝に日付が1日ずれるのを避ける）
 function todayStr(){
   const d = new Date();
@@ -1267,7 +1279,7 @@ function kpi(topCls,iconCls,label,val,sub,chCls,chTxt){
 function customerRowHtml(c) {
   return '<tr onclick="openDrawer(\'' + c.id + '\')" style="cursor:pointer">'
     + '<td><div class="cust-cell">'
-    +   '<div class="avatar ' + c.av + '">' + c.short + '</div>'
+    +   '<div class="avatar ' + avatarClassForIndustry(c.industry) + '">' + c.short + '</div>'
     +   '<div><div class="cust-name">' + c.name + '</div>'
     +       '<div class="cust-id">' + cityShort(c.city) + '</div></div>'
     + '</div></td>'
@@ -1723,7 +1735,7 @@ function renderOrders(filterSt, orderType, year, viewMode, search) {
       const c = CUSTOMERS.find(x=>x.id===g.cid);
       return '<tr onclick="openDrawer(\''+g.cid+'\',\'stats\')" style="cursor:pointer">'
         + '<td><div class="cust-cell">'
-        +   '<div class="avatar ' + (c?c.av:'av-blue') + '">' + (c?c.short:'?') + '</div>'
+        +   '<div class="avatar ' + (c?avatarClassForIndustry(c.industry):'av-orange') + '">' + (c?c.short:'?') + '</div>'
         +   '<div class="cust-name">' + g.name + '</div>'
         + '</div></td>'
         + '<td class="td-muted" style="text-align:center">' + g.orders.length + ' 件</td>'
@@ -1828,7 +1840,7 @@ function openOrderDetail(id, type) {
   if(!o) return;
   const c = CUSTOMERS.find(x=>x.id===o.cid) || {};
 
-  document.getElementById('dAvatar').className = 'avatar drawer-avatar ' + (c.av||'av-blue');
+  document.getElementById('dAvatar').className = 'avatar drawer-avatar ' + avatarClassForIndustry(c.industry);
   document.getElementById('dAvatar').textContent = type==='sales' ? '受注' : '発注';
   document.getElementById('dName').textContent = o.desc;
   document.getElementById('dSub').textContent  = (type==='sales'?'受注':'発注') + ' ' + o.id;
@@ -1906,12 +1918,11 @@ function resolveCustomerByName(name){
   if(!name) return null;
   const existing = CUSTOMERS.find(c => c.name.trim().toLowerCase() === name.toLowerCase());
   if(existing) return existing;
-  const avList = ['av-blue','av-green','av-violet','av-amber','av-navy'];
   const newId  = 'C-' + String(CUSTOMERS.length+1).padStart(3,'0');
   const c = {
     id:newId, name, short:name.slice(0,2), type:'法人', industry:'—',
     contact:'—', email:'', phone:'', city:'',
-    terms:'月末締め翌月払い', taxId:'', av:avList[CUSTOMERS.length%5],
+    terms:'月末締め翌月払い', taxId:'',
     since: new Date().getFullYear()+'年'+(new Date().getMonth()+1)+'月',
     rev:0, due:0, last:'—'
   };
@@ -2898,7 +2909,7 @@ function renderUncollected(search){
     const overdueAmt = d.invoices.filter(i => i.effStatus === 'overdue').reduce((s,i) => s + i.total, 0);
     return `<tr onclick="openDrawer('${d.customer.id}')">
       <td><div class="cust-cell">
-        <div class="avatar ${d.customer.av}">${d.customer.short}</div>
+        <div class="avatar ${avatarClassForIndustry(d.customer.industry)}">${d.customer.short}</div>
         <div><div class="cust-name">${d.customer.name}</div><div class="cust-id">${d.customer.city}</div></div>
       </div></td>
       <td style="white-space:nowrap">${d.customer.contact}</td>
@@ -3430,7 +3441,7 @@ function openDrawer(cid, view) {
   if(typeof view === 'undefined') view = 'info';
   const c = CUSTOMERS.find(x=>x.id===cid); if(!c) return;
 
-  document.getElementById('dAvatar').className = 'avatar drawer-avatar ' + c.av;
+  document.getElementById('dAvatar').className = 'avatar drawer-avatar ' + avatarClassForIndustry(c.industry);
   document.getElementById('dAvatar').textContent = c.short;
   document.getElementById('dName').textContent = c.name;
   document.getElementById('dSub').textContent = c.city + ' · ' + c.type;
@@ -3678,12 +3689,11 @@ function saveItem(){
     const terms   = document.getElementById('nc_terms')?.value;
     if(!name){ alert('会社名を入力してください'); return; }
     registerIndustryOption(industry);
-    const avList = ['av-blue','av-green','av-violet','av-amber','av-navy'];
     const newId  = 'C-' + String(CUSTOMERS.length+1).padStart(3,'0');
     CUSTOMERS.push({
       id:newId, name, short:name.slice(0,2), type, industry:industry||'—',
       contact:contact||'—', email:email||'', phone:phone||'', city:city||'',
-      terms, taxId:'', av:avList[CUSTOMERS.length%5],
+      terms, taxId:'',
       since: new Date().getFullYear()+'年'+(new Date().getMonth()+1)+'月',
       rev:0, due:0, last:'—'
     });
